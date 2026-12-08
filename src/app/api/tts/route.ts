@@ -22,6 +22,7 @@ import { logger } from '@/lib/logger';
 import { alertOps } from '@/lib/alerts';
 import { ClassifiedFailure, classifyEngineFailure, failureFor, shortReason } from '@/lib/tts-errors';
 import { autoJoinRun, parseScriptRun } from '@/lib/stitch';
+import { maybeCheckProviderBalances } from '@/lib/provider-balances';
 
 // Extend Vercel serverless function timeout to the project's fluid-compute limit.
 // Must comfortably exceed worst-case Kie polling + audio download + storage
@@ -398,6 +399,9 @@ function alertAfterResponse(key: string, text: string, context: Record<string, u
 
 export async function POST(request: NextRequest) {
     const requestStartedAt = Date.now();
+    // Early warning: at most every 30 minutes, once this request is answered,
+    // read the provider balances and alert on a low one (never delays the user).
+    after(() => maybeCheckProviderBalances());
     // Set once credits are taken, cleared once they are refunded or the audio
     // is delivered, so an unexpected error can never keep a user's credits.
     let charge: { userId: string; credits: number; generationId: string } | null = null;
