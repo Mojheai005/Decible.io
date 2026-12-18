@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse, after } from 'next/server';
-import { generateTTS, TTS_OUTPUT_FORMAT } from '@/lib/kieai';
+import { generateElevenLabsTTS, ELEVENLABS_OUTPUT_FORMAT } from '@/lib/kieai';
 import { generateFishTTS, FISH_OUTPUT_FORMAT } from '@/lib/fishaudio';
 import { generateSmallestTTS, SMALLEST_OUTPUT_FORMAT } from '@/lib/smallest';
-import { getVoiceById, getVoiceEngine } from '@/lib/voices-data';
+import { getVoiceById, getVoiceEngine, isVoiceAvailable } from '@/lib/voices-data';
 import {
     CREDITS_CONFIG,
     ENGINE_LIMITS,
@@ -13,6 +13,7 @@ import {
     TRANSIENT_RETRY_DELAYS_MS,
     RETRY_JITTER_RATIO,
     MAX_PLAUSIBLE_CHARS_PER_SECOND,
+    TRUNCATION_MIN_CHARS,
     TTS_MAX_ATTEMPTS,
 } from '@/lib/constants';
 import { createClient } from '@/lib/supabase/server';
@@ -51,7 +52,7 @@ export const maxDuration = 300;
 const ENGINE_LABEL: Record<string, string> = {
     smallest: 'Smallest.ai',
     fish: 'Fish Audio',
-    gemini: 'Kie.ai (Gemini voices)',
+    elevenlabs: 'Kie.ai (ElevenLabs voices)',
 };
 
 type Profile = { credits_remaining: number; subscription_tier: string; credits_used_this_month: number };
@@ -175,52 +176,23 @@ async function refundCredits(userId: string, amount: number, referenceId: string
 
 // Read the real duration of a WAV buffer from its RIFF header.
 // Returns null if the buffer is not parseable as WAV.
-function wavDurationSeconds(buffer: ArrayBuffer): number | null {
-    try {
-        const view = new DataView(buffer);
-        if (buffer.byteLength < 44) return null;
-        const tag = (off: number) =>
-            String.fromCharCode(view.getUint8(off), view.getUint8(off + 1),
-                                view.getUint8(off + 2), view.getUint8(off + 3));
-        if (tag(0) !== 'RIFF' || tag(8) !== 'WAVE') return null;
-
-        let pos = 12;
-        let byteRate = 0;
-        let dataBytes = 0;
-        while (pos + 8 <= buffer.byteLength) {
-            const id = tag(pos);
-            const size = view.getUint32(pos + 4, true);
-            if (id === 'fmt ') {
-                byteRate = view.getUint32(pos + 12, true);
-            } else if (id === 'data') {
-                dataBytes = Math.min(size, buffer.byteLength - (pos + 8));
-                break;
-            }
-            pos += 8 + size + (size % 2);
-        }
-        if (!byteRate || !dataBytes) return null;
-        return dataBytes / byteRate;
-    } catch {
-        return null;
-    }
-}
+/** Seconds of audio in an ElevenLabs MP3: always 128 kbps, so 16,000 bytes a second. */
+const elevenLabsSeconds = (audio: ArrayBuffer) => audio.byteLength / 16_000;
 
 /**
  * Detect the silent-truncation failure that was overcharging users.
  *
- * Engines (Gemini especially) sometimes return audio covering only part of the
- * submitted text while reporting success — measured at 21.9%-96.9% coverage
- * across 17 of 26 Gemini voices. The user was charged for every character.
+ * An engine can return audio covering only part of the text while reporting
+ * success, and the user would be charged for every character.
  *
  * Real speech runs ~13-18 chars/sec. If the returned audio implies a rate
  * faster than MAX_PLAUSIBLE_CHARS_PER_SECOND, text was skipped.
  * Returns null when the audio looks complete.
  */
-function detectTruncation(audio: ArrayBuffer, charCount: number, speed = 1.0): string | null {
-    // Only parses WAV. MP3 (Fish, Smallest) returns null and is never flagged:
-    // both measured 100% coverage. The detector exists for Gemini, which does.
-    const seconds = wavDurationSeconds(audio);
-    if (seconds === null || seconds <= 0) return null; // unparseable — do not block
+function detectTruncation(engine: string, audio: ArrayBuffer, charCount: number, speed = 1.0): string | null {
+    // Fish and Smallest both measured 100% coverage and are not checked.
+    if (engine !== 'elevenlabs' || charCount < TRUNCATION_MIN_CHARS) return null;
+    const seconds = elevenLabsSeconds(audio);
     const rate = charCount / seconds;
     // A faster requested pace legitimately raises chars/sec; don't punish it.
     const ceiling = MAX_PLAUSIBLE_CHARS_PER_SECOND * Math.max(1, speed);
@@ -372,7 +344,7 @@ function withJitter(ms: number): number {
 /** Rough wall time one attempt needs, used to decide if a retry still fits. */
 function estimateAttemptMs(engine: string, characters: number): number {
     const rate = ENGINE_MS_PER_CHAR[engine as keyof typeof ENGINE_MS_PER_CHAR]
-        ?? ENGINE_MS_PER_CHAR.gemini;
+        ?? ENGINE_MS_PER_CHAR.fish;
     // 2x the measured rate: providers demonstrably run slower under load
     // (Smallest measured 2.2x slower on 7 Sep than on 16 Sep for identical work).
     return characters * rate * 2;
@@ -459,6 +431,17 @@ export async function POST(request: NextRequest) {
         // 4. Calculate credits needed (1 credit per character)
         const charactersUsed = text.length;
         const creditsNeeded = charactersUsed * CREDITS_CONFIG.COST_PER_CHARACTER;
+
+        // 4a. Retired voices (Gemini was removed on 18 Dec 2026) and unknown ids.
+        // A page opened before the change can still send one: say so, charge nothing.
+        if (!isVoiceAvailable(voice_id)) {
+            return refuse(410, {
+                error: 'Voice no longer available',
+                code: 'voice_retired',
+                message: `${getVoiceById(voice_id)?.name ?? 'This voice'} is no longer available, so nothing was charged. `
+                    + 'Please refresh the page and pick another voice.',
+            }, { userId, voiceId: voice_id });
+        }
 
         // 4b. Reject anything above the engine's proven-safe ceiling BEFORE
         // charging. Oversized text used to be billed in full and truncated.
@@ -561,17 +544,15 @@ export async function POST(request: NextRequest) {
                     timeoutMs,
                 });
             }
-            return generateTTS({
-                text,
-                voice: voiceNameForApi,
-                voice_settings: voice_settings ? {
-                    stability: Math.round((voice_settings.stability ?? 0.5) * 100) / 100,
-                    similarity_boost: Math.round((voice_settings.similarity_boost ?? 0.75) * 100) / 100,
-                    speed: Math.round((voice_settings.speed ?? 1.0) * 100) / 100,
-                    style: Math.round((voice_settings.style ?? 0) * 100) / 100,
-                } : undefined,
-                timeoutMs,
-            });
+            if (voiceData?.engine === 'elevenlabs' && voiceData.elevenLabsId) {
+                return generateElevenLabsTTS({
+                    text,
+                    voiceId: voiceData.elevenLabsId,
+                    voice_settings,
+                    timeoutMs,
+                });
+            }
+            throw new Error(`Voice ${voice_id} has no engine configuration`);
         };
         const MIN_ATTEMPT_MS = 15_000;
 
@@ -586,7 +567,7 @@ export async function POST(request: NextRequest) {
             try {
                 const remaining = FUNCTION_BUDGET_MS - (attemptStarted - requestStartedAt);
                 candidate = await runEngine(
-                    Math.max(MIN_ATTEMPT_MS, engine === 'gemini' ? remaining : Math.min(remaining, FAST_ENGINE_ATTEMPT_MS)),
+                    Math.max(MIN_ATTEMPT_MS, engine === 'elevenlabs' ? remaining : Math.min(remaining, FAST_ENGINE_ATTEMPT_MS)),
                 );
             } catch (genError) {
                 const failure = classifyEngineFailure(genError);
@@ -618,7 +599,7 @@ export async function POST(request: NextRequest) {
                 break;
             }
 
-            const truncation = detectTruncation(candidate, charactersUsed, voice_settings?.speed ?? 1.0);
+            const truncation = detectTruncation(engine, candidate, charactersUsed, voice_settings?.speed ?? 1.0);
             if (!truncation) {
                 audioBuffer = candidate;
                 break;
@@ -673,12 +654,11 @@ export async function POST(request: NextRequest) {
         }
 
         // 11. Store audio in Supabase Storage — if this fails, REFUND credits.
-        // Fish and Smallest return MP3, Kie/Gemini returns WAV; storing one
-        // under the other's extension makes the file unplayable.
+        // Every current engine returns MP3.
         const outputFormat =
             engine === 'smallest' ? SMALLEST_OUTPUT_FORMAT
             : engine === 'fish'   ? FISH_OUTPUT_FORMAT
-            : TTS_OUTPUT_FORMAT;
+            : ELEVENLABS_OUTPUT_FORMAT;
         const stored = await storeAudioInBucket(userId, generationId, audioBuffer, outputFormat);
 
         if (!stored.url) {

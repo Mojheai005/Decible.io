@@ -2,7 +2,7 @@
 // APPLICATION CONSTANTS
 // ===========================================
 
-// Kie.ai TTS API Configuration (ElevenLabs v2.5)
+// Kie.ai API configuration
 export const API_CONFIG = {
     KIEAI_BASE_URL: 'https://api.kie.ai',
     REQUEST_TIMEOUT_MS: 60000, // 60 seconds - direct response, no polling needed
@@ -96,14 +96,12 @@ export const GENERATION_LIMITS = {
 // which sends a checkpointed script and TRANSCRIBES the result to see how
 // much was actually spoken (not a duration heuristic).
 //
-// GEMINI (Kie.ai, google/gemini-3-1-flash-tts) — UNRELIABLE ABOVE ~1.2k CHARS
-//   1,159 chars -> spoken in full, 16.8 chars/sec (healthy)
-//   1,449 chars -> model ran away: 566s of audio for ~90s of text, 284s wall
-//   1,884 / 2,899 chars -> never returned inside the poll window
-//   4,888 chars -> 17 of 26 voices truncated; coverage ranged 21.9%-100%
-//                  (orus/puck/aoede 21.9%, alnilam/sadachbia 25%, ...)
-//   Truncation is PER VOICE and cannot be predicted from voice metadata,
-//   which is why it looked random in production.
+// ELEVENLABS MULTILINGUAL V2 (via Kie.ai) — measured 18 Dec 2026
+//   4,912 chars -> 322.8 s of audio (15.2 chars/sec, a healthy full read) in 50 s.
+//   About 1 job in 3 never starts; lib/kieai.ts starts a replacement.
+//
+// (Gemini 3.1 Flash, also via Kie.ai, was removed on 18 Dec 2026: it dropped
+// text at random and could only read 400 characters at a time.)
 //
 // FISH (api.fish.audio, s2.1-pro) — RELIABLE
 //   4,888 chars -> 8 of 8 voices spoke 32/32 checkpoints, 100% coverage.
@@ -116,23 +114,10 @@ export const GENERATION_LIMITS = {
 // ~2.5x slower than its measured rate, so they hold on Vercel Hobby as well as
 // Pro. Raise them only with fresh timing measurements taken under load.
 export const ENGINE_LIMITS = {
-    gemini: {
-        // 1,000 was set against TRUNCATION and never against the clock, which
-        // was an oversight: Gemini's own healthy benchmark is 16.8 chars/sec,
-        // so the 1,159-char run that "passed" actually took ~69s — already past
-        // a 60s function limit. At 1,000 chars it lands at ~60s, i.e. exactly on
-        // the kill line, and a killed function never reaches the refund, so the
-        // user is charged and gets nothing.
-        //
-        // Worse, Gemini does not merely run slow, it runs away: 1,449 chars
-        // once produced 566s of audio in 284s of wall time. No ceiling makes it
-        // safe at length. 400 chars projects to ~24s measured and ~60s even at
-        // the 2.5x slowdown the other engines are sized for.
-        //
-        // This is a containment limit for an engine that should be demoted, not
-        // a considered capacity. Gemini is 30 of 359 voices.
-        maxCharsPerRequest: 400,
-        pollTimeoutMs: 180_000,
+    elevenlabs: {
+        // The API takes 5,000. 2,000 keeps a job near 25 s, which leaves room in
+        // FUNCTION_BUDGET_MS to replace hung jobs several times (lib/kieai.ts).
+        maxCharsPerRequest: 2000,
     },
     fish: {
         // Quality ceiling is 4,888 (transcription-verified), but the binding
@@ -144,7 +129,6 @@ export const ENGINE_LIMITS = {
         // 1,500 completes in ~23s and still finishes inside 60s even if the
         // provider runs 2.5x slower than measured.
         maxCharsPerRequest: 1500,
-        pollTimeoutMs: 300_000,
     },
     smallest: {
         // Smallest.ai Lightning v3.1 Pro. Docs say "~250 chars recommended";
@@ -155,7 +139,6 @@ export const ENGINE_LIMITS = {
         // 2,500 still projects to ~61s at that slow rate — over the line — so
         // 2,000: ~19s measured, ~49s at 2.5x slower, comfortably inside 60s.
         maxCharsPerRequest: 2000,
-        pollTimeoutMs: 300_000,
     },
 } as const
 
@@ -165,8 +148,8 @@ export type TTSEngine = keyof typeof ENGINE_LIMITS
 // downloads every part into memory and uploads one object, so this bounds
 // both. It is checked BEFORE a run starts: previously a longer script was
 // generated and charged part by part and only refused at the stitching step.
-// At the engine ceilings above, 50 parts is about 20,000 characters on a
-// Gemini voice, 75,000 on Fish and 100,000 on Smallest.
+// At the engine ceilings above, 50 parts is about 75,000 characters on Fish
+// and 100,000 on Smallest and ElevenLabs.
 export const SCRIPT_TO_VOICE_MAX_PARTS = 50
 
 // The joined file is ONE object in Supabase Storage, and the project's
@@ -178,31 +161,26 @@ export const MAX_JOINED_FILE_BYTES = 45 * 1024 * 1024
 
 // Bytes of finished audio per character of script at normal speed, measured
 // on 25 production parts per engine on 21 Oct 2026 (median / highest seen):
-// Smallest MP3 950 / 1,085, Fish MP3 942 / 1,126, Gemini WAV 2,958 / 4,491.
+// Smallest MP3 950 / 1,085, Fish MP3 942 / 1,126. ElevenLabs MP3 measured
+// 18 Dec 2026: 1,051 over 4,912 characters, up to 1,226 on one short line.
 // Set near the high end so a script that passes the check can be joined.
 export const JOINED_BYTES_PER_CHAR = {
     smallest: 1_100,
     fish: 1_150,
-    gemini: 3_800,
+    elevenlabs: 1_250,
 } as const
 
-// Used when the engine is unknown — the conservative (Gemini) ceiling.
-export const DEFAULT_MAX_CHARS_PER_REQUEST = ENGINE_LIMITS.gemini.maxCharsPerRequest
+// Used when no voice is chosen yet — the lowest ceiling of any engine.
+export const DEFAULT_MAX_CHARS_PER_REQUEST = ENGINE_LIMITS.fish.maxCharsPerRequest
 
-// Gemini truncation is NON-DETERMINISTIC. Measured 2026-08-30: the same voice,
-// same text, same length returned 100%, 71.4%, 100%, 100% (Charon) and
-// 100%, 100%, 100%, 57.1% (Orus) across four consecutive runs. Roughly 1 in 4
-// requests drops text even at a safe size, so no character ceiling can make it
-// reliable — the output must be checked and RETRIED. Three attempts takes a
-// ~20% per-request failure rate to well under 1%.
+// Attempts per request, for provider errors and cut-off audio.
 export const TTS_MAX_ATTEMPTS = 3
 
 // Measured throughput per engine, ms of wall time per character of script.
-// Fish and Smallest measured 2026-09-16; Gemini derived from its healthy
-// 16.8 chars/sec run. Used to answer "is there time left for another attempt?"
+// Fish and Smallest measured 2026-09-16, ElevenLabs 18 Dec 2026. Used to answer "is there time left for another attempt?"
 // before retrying, so a retry never pushes the function past its limit.
 export const ENGINE_MS_PER_CHAR = {
-    gemini: 60,
+    elevenlabs: 10,
     fish: 15.4,
     smallest: 9.7,
 } as const
@@ -214,8 +192,8 @@ export const ENGINE_MS_PER_CHAR = {
 // History: this was 55 s because functions were once killed at 60 s (10 users
 // charged and given nothing, Sept 2026). Production no longer does that: in
 // October requests ran for 180 s and still refunded, and the route allows
-// 300 s (`maxDuration`). At 55 s, Gemini jobs that Kie.ai finishes in 60-120 s
-// under load were being cut off (41 failures, 23-30 Oct). 170 s keeps over two
+// 300 s (`maxDuration`). Kie.ai jobs need more than 55 s when some hang and
+// have to be replaced (lib/kieai.ts). 170 s keeps over two
 // minutes of headroom below 300 s.
 export const FUNCTION_BUDGET_MS = 170_000
 
@@ -245,20 +223,13 @@ export const RETRY_JITTER_RATIO = 0.3
 
 // Truncation detector threshold, in characters of script per second of audio.
 //
-// Measured healthy Gemini output: 7.3, 15.4 and 16.8 chars/sec (pace Natural).
-// A badly truncated run measured 44.3. Sitting the line at 20 catches anything
-// below roughly 85% coverage while leaving headroom above the fastest healthy
-// run observed.
-//
-// This is scaled by the user's speed setting at call time — "Rapid Fire" pace
-// legitimately raises the rate and must not be flagged.
-//
-// HONEST LIMIT: duration cannot separate MILD truncation (>85% spoken) from
-// naturally fast speech, so a small shortfall can still pass. Severe cases —
-// the 21%-57% ones that prompted this work — are caught reliably. Erring
-// toward false positives is deliberate: a false positive costs one retry,
-// a false negative charges a user for a script they did not receive.
-export const MAX_PLAUSIBLE_CHARS_PER_SECOND = 20
+// Checked on ElevenLabs audio only (fixed 128 kbps, so its length is exact).
+// Measured 18 Dec 2026: 15-16 chars/sec on long text, up to 21.5 on a single
+// short line. 25 catches audio missing about a third of the text or more;
+// short text varies too much to judge, so it is skipped. The limit is scaled
+// by the user's speed setting at call time.
+export const MAX_PLAUSIBLE_CHARS_PER_SECOND = 25
+export const TRUNCATION_MIN_CHARS = 250
 
 // ===========================================
 // WHAT EACH ENGINE ACTUALLY COSTS
@@ -267,7 +238,7 @@ export const MAX_PLAUSIBLE_CHARS_PER_SECOND = 20
 //
 //   Fish s2.1-pro   $15.00 per million UTF-8 bytes   (docs.fish.audio)
 //   Smallest v3.1   $0.09 per minute of audio        (smallest.ai/pricing)
-//   Gemini/Kie.ai   prepaid credit, rate not published
+//   ElevenLabs v2   $0.06 per 1,000 characters via Kie.ai (1,000 minimum)
 //
 // Smallest bills by TIME, so its per-character cost depends on speaking rate.
 // Measured from 40 of our own preview files with ffprobe: 92 characters of
@@ -277,6 +248,7 @@ export const MAX_PLAUSIBLE_CHARS_PER_SECOND = 20
 // PER 1,000 CHARACTERS:
 //     Fish      $0.0150
 //     Smallest  $0.1020      <- 6.8x Fish for the same script
+//     ElevenLabs $0.0600
 //
 // This matters because Smallest is 249 of 359 voices AND supplies the default
 // selection, so it is the path of least resistance for every user.

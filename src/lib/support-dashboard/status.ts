@@ -11,7 +11,7 @@ export async function providerStatus() {
         `generation_history?select=created_at,status,voice_id,error_message,user_id&created_at=gte.${enc(since)}&voice_id=neq.batch&order=created_at.desc&limit=5000`,
     )
     const by = new Map<string, { ok: number; failed: number; reasons: Map<string, number>; users: Set<string> }>()
-    for (const e of ['Smallest', 'Fish', 'Gemini']) by.set(e, { ok: 0, failed: 0, reasons: new Map(), users: new Set() })
+    for (const e of ['Smallest', 'Fish', 'ElevenLabs']) by.set(e, { ok: 0, failed: 0, reasons: new Map(), users: new Set() })
     for (const r of rows) {
         const e = engineOf(r.voice_id)
         const s = by.get(e) ?? { ok: 0, failed: 0, reasons: new Map(), users: new Set<string>() }

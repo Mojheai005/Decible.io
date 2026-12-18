@@ -1,6 +1,7 @@
 // Which provider made a voice, and what a failure's error code means in plain English.
 export const engineOf = (voiceId: string | null) =>
-    voiceId === 'batch' ? 'Script to Voice join' : voiceId?.startsWith('sm-') ? 'Smallest' : voiceId?.startsWith('fish-') ? 'Fish' : 'Gemini'
+    voiceId === 'batch' ? 'Script to Voice join' : voiceId?.startsWith('sm-') ? 'Smallest' : voiceId?.startsWith('fish-') ? 'Fish' 
+        : voiceId?.startsWith('el-') ? 'ElevenLabs' : 'Gemini (removed)'
 
 const REASONS: Record<string, string> = {
     out_of_funds: 'Voice provider out of credit (our side)',

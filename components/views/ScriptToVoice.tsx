@@ -11,7 +11,6 @@ import { useBatchGenerate, BatchStatus } from '@/hooks/useBatchGenerate';
 import { useVoices } from '@/hooks/useVoices';
 import { VoiceDropdown } from '@/components/ui/VoiceDropdown';
 import { chunkText } from '@/lib/text-chunker';
-import { isReliableForLongForm } from '@/lib/voices-data';
 import { CREDITS_CONFIG } from '@/lib/constants';
 import { scriptLimitMessage } from '@/lib/script-to-voice';
 import { getTierPermissions } from '@/lib/pricing';
@@ -195,14 +194,8 @@ export const ScriptToVoice: React.FC<ScriptToVoiceProps> = ({ onNavigate }) => {
     }
 
     // Chunk preview
-    // Measured 2026-08-30: 21 of 30 Gemini voices silently dropped part of a
-    // long script while charging in full, and the failure is random rather
-    // than length-based. Fish voices were 8 for 8 perfect. Warn before the
-    // user spends credits on a long narration.
-    const voiceUnreliableForLongForm = !!currentVoice && !isReliableForLongForm(currentVoice.id);
-
-    // Chunk for the SELECTED voice's engine — Gemini and Fish have very
-    // different safe ceilings, so the part count and ETA depend on the voice.
+    // Chunk for the SELECTED voice's engine — engines have different
+    // safe ceilings, so the part count and ETA depend on the voice.
     const plan = scriptText.trim() ? getChunkPlan(scriptText, currentVoice?.id) : null;
     const totalCredits = plan ? plan.totalCredits * CREDITS_CONFIG.COST_PER_CHARACTER : 0;
     const hasEnoughCredits = (profile?.remainingCredits || 0) >= totalCredits;
@@ -521,25 +514,6 @@ export const ScriptToVoice: React.FC<ScriptToVoiceProps> = ({ onNavigate }) => {
                         </div>
                     )}
 
-                    {/* Unreliable-engine warning — measured, see isReliableForLongForm */}
-                    {voiceUnreliableForLongForm && !isGenerating && progress.status !== 'complete' && scriptText.trim() && (
-                        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-5">
-                            <div className="flex items-start gap-3">
-                                <AlertCircle className="w-5 h-5 shrink-0 mt-0.5 text-amber-500" />
-                                <div>
-                                    <h3 className="font-semibold text-amber-900">
-                                        {currentVoice?.name} may drop parts of long scripts
-                                    </h3>
-                                    <p className="text-sm text-amber-800 mt-1">
-                                        In our testing this voice&apos;s engine sometimes returned only
-                                        part of a long script. We now detect and retry that, and you are
-                                        never charged for audio you don&apos;t receive — but for a long
-                                        narration a Fish Audio voice is the safer choice.
-                                    </p>
-                                </div>
-                            </div>
-                        </div>
-                    )}
 
                     {/* Too long to join into one file — refused before anything is charged */}
                     {limitMessage && !isGenerating && progress.status !== 'complete' && (

@@ -1,9 +1,9 @@
 // ===========================================
 // SCRIPT TO VOICE: JOIN A RUN'S PARTS INTO ONE FILE
 // ===========================================
-// WAV (Gemini): parse the RIFF chunks, concatenate the PCM data sections,
+// WAV (parts made by the retired Gemini voices): parse the RIFF chunks, concatenate the PCM data sections,
 //   and write one new header.
-// MP3 (Fish, Smallest): frames are self-contained, but each part opens with
+// MP3 (every current engine): frames are self-contained, but each part opens with
 //   a frame stating its own length; see lib/mp3-join.
 //
 // The page used to be the only thing that joined a voiceover, as its very
@@ -18,7 +18,6 @@
 
 import crypto from 'crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { TTS_OUTPUT_FORMAT } from './kieai'
 import { SCRIPT_TO_VOICE_MAX_PARTS } from './constants'
 import { joinMp3Parts } from './mp3-join'
 import { logger } from './logger'
@@ -222,14 +221,14 @@ export async function joinAndStore(admin: SupabaseClient, opts: {
         return Buffer.from(await response.arrayBuffer())
     }))
 
-    // Format is sniffed from the first part: WAV = Gemini, otherwise MP3.
+    // Format is sniffed from the first part: WAV = an old Gemini run, otherwise MP3.
     let file: Buffer
     let extension: string
     let contentType: string
     if (isWav(buffers[0])) {
         file = concatenateWavs(buffers.map((buf, i) => parseWav(buf, i)))
-        extension = TTS_OUTPUT_FORMAT.extension
-        contentType = TTS_OUTPUT_FORMAT.mimeType
+        extension = 'wav'
+        contentType = 'audio/wav'
     } else {
         const joined = joinMp3Parts(buffers)
         file = joined.file

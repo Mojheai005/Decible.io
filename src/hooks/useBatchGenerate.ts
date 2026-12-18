@@ -27,10 +27,10 @@ const CHUNK_RETRY_DELAYS_MS = [1500, 4000]
 const CAPACITY_RETRY_DELAYS_MS = [6000, 12000]
 
 // Failures that another attempt cannot fix: retrying only wastes the user's time.
-const NO_RETRY_STATUS = new Set([400, 401, 402, 403, 404, 413, 422, 429])
+const NO_RETRY_STATUS = new Set([400, 401, 402, 403, 404, 410, 413, 422, 429])
 const NO_RETRY_CODES = new Set([
     'out_of_funds', 'auth', 'rejected_input', 'insufficient_credits', 'text_too_long',
-    'rate_limited', 'auth_required', 'profile_missing', 'bad_request',
+    'rate_limited', 'auth_required', 'profile_missing', 'bad_request', 'voice_retired',
 ])
 
 /** A part that failed, with what the server said about it. */
@@ -179,9 +179,7 @@ export function useBatchGenerate() {
      * Get chunk plan without generating — for previewing cost/chunks
      */
     const getChunkPlan = useCallback((text: string, voiceId?: string): ChunkPlan => {
-        // Chunk to the CEILING OF THE CHOSEN VOICE'S ENGINE. A flat limit was
-        // the root cause of silent truncation: Gemini cannot reliably speak
-        // the 1800-char chunks the old chunker produced.
+        // Chunk to the CEILING OF THE CHOSEN VOICE'S ENGINE.
         return chunkText(text, voiceId ? getMaxCharsForVoice(voiceId) : undefined)
     }, [])
 

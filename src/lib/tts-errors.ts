@@ -14,7 +14,7 @@
 // logged and shown as an ordinary "Generation failed".
 // ===========================================
 
-export type EngineName = 'smallest' | 'fish' | 'gemini'
+export type EngineName = 'smallest' | 'fish' | 'elevenlabs'
 
 export type FailureCategory =
     | 'out_of_funds'    // provider account is empty: every voice on that engine is down
@@ -68,7 +68,7 @@ export interface ClassifiedFailure {
 }
 
 // Money words only. Generic phrases such as "quota exceeded" are left to the
-// capacity check: Gemini's per-minute throttle reads "RESOURCE_EXHAUSTED: Quota
+// capacity check: a per-minute throttle can read "RESOURCE_EXHAUSTED: Quota
 // exceeded for quota metric ... per minute", and calling that an empty account
 // would skip the retry and page the team for nothing.
 const FUNDING = /credits? exhausted|recharge|insufficient (api )?credits?|insufficient (balance|funds)|out of credits|no credits|payment required|top ?up your|balance (is )?(too low|insufficient)/i

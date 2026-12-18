@@ -13,7 +13,7 @@
 //   2,974 chars -> 20/20             100%
 //   4,707 chars -> 30/30             100%
 // Their docs say "max ~250 chars recommended"; that is guidance, not a limit.
-// Nothing truncated at any size tested, unlike Gemini.
+// Nothing truncated at any size tested.
 //
 // An empty account is reported as HTTP 400 {"error":"Credits exhausted.
 // Please recharge."}, not 402. lib/tts-errors.ts classifies it by wording.
