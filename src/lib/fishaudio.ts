@@ -25,7 +25,7 @@ export const FISH_BASE_URL = 'https://api.fish.audio'
 // the real paid model and let the env var override if Fish renames it.
 export const FISH_TTS_MODEL = process.env.FISH_TTS_MODEL || 's2.1-pro'
 
-// Fish returns MP3; Kie/Gemini returns WAV. The storage layer needs the right
+// Fish returns MP3. The storage layer needs the right
 // extension and content type per engine or the browser refuses to play it.
 export const FISH_OUTPUT_FORMAT = {
     extension: 'mp3',

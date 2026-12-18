@@ -6,7 +6,7 @@
 import { Voice } from '@/hooks/useVoices'
 
 const CACHE_KEY = 'nmm_voices_v5'
-const CACHE_VERSION = '5.0' // bumped for the Fish Audio voices — invalidates stale cached catalogs
+const CACHE_VERSION = '6.0' // bumped for ElevenLabs in, Gemini out — invalidates stale cached catalogs
 const CACHE_TTL_MS = 60 * 60 * 1000 // 1 hour
 
 // Minimal voice data for cache (reduces size by ~70%)

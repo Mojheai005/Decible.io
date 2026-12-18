@@ -429,7 +429,7 @@ export const TextToSpeech: React.FC<TextToSpeechProps> = ({ onNavigate, isMobile
     // run, so the user pays and receives nothing. Blocking oversize input here
     // is what stops that happening. The server enforces the same limit (413).
     const maxChars = currentVoice?.id ? getMaxCharsForVoice(currentVoice.id) : 1000;
-    const voiceEngine = currentVoice?.id ? getVoiceEngine(currentVoice.id) : 'gemini';
+    const voiceEngine = currentVoice?.id ? getVoiceEngine(currentVoice.id) : 'fish';
     const overLimit = text.length > maxChars;
     const formattedCredits = creditsRemaining.toLocaleString();
 

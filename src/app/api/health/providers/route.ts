@@ -108,7 +108,7 @@ export async function GET(request: NextRequest) {
     const keys = {
         smallest: keyState('SMALLEST_API_KEY'),
         fish: keyState('FISH_AUDIO_API_KEY'),
-        gemini: keyState('KIEAI_API_KEY'),
+        elevenlabs: keyState('KIEAI_API_KEY'),
     };
 
     const wantProbe = request.nextUrl.searchParams.get('probe') === '1';

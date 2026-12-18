@@ -1,6 +1,6 @@
 // ===========================================
-// VOICE DATA - Kie.ai ElevenLabs v2.5 Turbo
-// Supports preset names AND ElevenLabs voice IDs
+// VOICE DATA - Smallest.ai, Fish Audio and ElevenLabs v2 (Kie.ai)
+// Voices without an `engine` are retired: kept only so history can name them.
 // Static previews via: https://static.aiquickdraw.com/elevenlabs/voice/<id>.mp3
 // ===========================================
 
@@ -9,7 +9,7 @@ import { ENGINE_LIMITS, type TTSEngine } from './constants'
 export interface VoiceData {
     id: string           // Unique identifier (voice name lowercase, no spaces)
     name: string         // Display name shown to user
-    voiceName: string    // Value sent to Kie.ai API (Gemini voice name, preset name, or ElevenLabs voice ID)
+    voiceName: string    // Engine-side name or voice ID
     elevenLabsId?: string // ElevenLabs voice ID for preview URLs and extended voices
     category: string     // Our custom category
     gender: 'male' | 'female' | 'neutral'
@@ -20,9 +20,9 @@ export interface VoiceData {
     useCases: string[]
     previewText?: string
     tags: string[]
-    previewUrl?: string  // Explicit preview URL (used for Gemini/Fish voices; served from /public)
+    previewUrl?: string  // Explicit preview URL (served from /public)
     hidden?: boolean     // Hidden from the library UI but still resolvable by id/name (history, saved voices)
-    engine?: 'gemini' | 'fish' | 'smallest'  // TTS engine serving this voice (default: gemini via Kie.ai)
+    engine?: TTSEngine  // TTS engine serving this voice; none = retired, cannot generate
     fishReferenceId?: string    // Fish Audio voice model id (engine === 'fish' only)
     smallestVoiceId?: string    // Smallest.ai voice id (engine === 'smallest' only)
 }
@@ -54,7 +54,7 @@ export const SUPPORTED_PRESET_NAMES = [
 ] as const
 
 // Legacy ElevenLabs-era voice library — kept for history/saved-voice resolution
-// but HIDDEN from the library UI since the switch to Gemini 3.1 Flash TTS.
+// but HIDDEN from the library UI. ELEVENLABS_V2_VOICES below reuses some details.
 // - Preset voices: voiceName = human-readable name (e.g. "Rachel")
 // - Extended voices: voiceName = ElevenLabs voice ID (e.g. "BIvP0GN1cAtSRTxNHnWS")
 const ELEVENLABS_VOICES: VoiceData[] = [
@@ -1237,10 +1237,8 @@ const ELEVENLABS_VOICES: VoiceData[] = [
 ]
 
 // ===========================================
-// GEMINI 3.1 FLASH TTS VOICES — the active library
-// All 30 prebuilt voices offered by google/gemini-3-1-flash-tts on Kie.ai.
-// voiceName is the exact name the API expects. Previews are pre-generated
-// with this same model and served from /public/previews.
+// GEMINI 3.1 FLASH TTS VOICES — RETIRED 18 Dec 2026
+// Hidden and unable to generate; kept so history and old files keep their names.
 // ===========================================
 export const GEMINI_VOICES: VoiceData[] = [
     // --- Commentary ---
@@ -1644,53 +1642,57 @@ export const SMALLEST_VOICES: VoiceData[] = [
     { id: 'sm-zoravar', name: 'Zoravar', voiceName: 'smallest:zoravar', engine: 'smallest', smallestVoiceId: 'zoravar', category: 'Announcer & Radio', gender: 'male', accent: 'Indian', language: 'Hindi', age: 'Young Adult', description: 'Indian male voice, suited to ads, promos and punchy short-form. Recommended for Hindi.', useCases: ['studio','shorts','youtube'], tags: ['advertisement','educational','hindi','indian','male','sales','smallest'], previewUrl: '/previews-smallest/sm-zoravar.mp3' },
 ]
 
-// The full catalog: Gemini + Fish voices are live; legacy ElevenLabs voices
-// are kept but hidden from the library UI (history and saved voices still resolve).
+// ===========================================
+// ELEVENLABS MULTILINGUAL V2 VOICES — via Kie.ai
+// Each was made to speak on 18 Dec 2026. Left out of Kie's list of 20: only George
+// (Kie answers "Invalid voice_id").
+// ===========================================
+const ELEVENLABS_V2_IDS = [
+    'nPczCjzI2devNBz1zQrb', 'onwK4e9ZLuTAKqWW03F9', 'EXAVITQu4vr4xnSDxMaL', 'XrExE9yKIg1WjnnlVkGX',
+    'TX3LPaxmHKxFdv7VOQHJ', 'Xb7hH8MSUJpSbSDYk0k2', 'pqHfZKP75CvOlQylNhV4', 'N2lVS1w4EtoT3dr4eOWO',
+    'IKne3meq5aSn9XLyUdCD', 'iP95p4xoKVk53GoZ742B', 'cjVigY5qzO86Huf0OWal', 'FGY2WhTYpPnrIDTdsKH5',
+    'pFZP5JQG7iQjIQuC4Bku', 'SAz9YHcvj6GT2YYXdXww', 'CwhRBWXzGAHq8TQ4Fs17', 'bIHbv24MWmeRgasZH58o',
+    'cgSgspJ2msm6clMCkdW9',
+]
+const ELEVENLABS_V2_DETAILS: VoiceData[] = [
+    ...ELEVENLABS_V2_IDS.flatMap(id => ELEVENLABS_VOICES.find(v => v.elevenLabsId === id) ?? []),
+    { id: 'adam', name: 'Adam', voiceName: '', elevenLabsId: 'pNInz6obpgDQGcFmaJgB', category: 'Documentary', gender: 'male', accent: 'American', language: 'English', age: 'Middle Aged', description: 'Deep, firm male voice for narration and documentary', useCases: ['youtube', 'documentary'], tags: ['deep', 'firm', 'narration', 'male', 'American'] },
+    { id: 'harry', name: 'Harry', voiceName: '', elevenLabsId: 'SOYHLrjzK2X1ezoPC6cr', category: 'Character', gender: 'male', accent: 'American', language: 'English', age: 'Young Adult', description: 'Fierce, intense male voice for characters and action', useCases: ['youtube', 'shorts'], tags: ['fierce', 'intense', 'character', 'male', 'American'] },
+]
+export const ELEVENLABS_V2_VOICES: VoiceData[] = ELEVENLABS_V2_DETAILS.map(v => ({
+    ...v,
+    id: `el-${v.id}`,
+    voiceName: `elevenlabs:${v.id}`,
+    engine: 'elevenlabs',
+    tags: [...v.tags, 'elevenlabs'],
+}))
+
+// The full catalog. Retired voices (Gemini, legacy ElevenLabs) stay hidden so
+// history and old files still resolve to a name.
 export const VOICES_DATA: VoiceData[] = [
     ...SMALLEST_VOICES,
     ...FISH_VOICES,
-    ...GEMINI_VOICES,
+    ...ELEVENLABS_V2_VOICES,
+    ...GEMINI_VOICES.map(v => ({ ...v, hidden: true })),
     ...ELEVENLABS_VOICES.map(v => ({ ...v, hidden: true })),
 ]
 
 // Voices shown in the library UI
 export const VISIBLE_VOICES: VoiceData[] = VOICES_DATA.filter(v => !v.hidden)
 
-// ===========================================
-// ENGINE RELIABILITY — measured, not assumed
-// ===========================================
-// scripts/voice-audit.py, 2026-08-30: sent a 4,888-char checkpointed script to
-// every voice and TRANSCRIBED the audio to see how much was actually spoken.
-//
-//   FISH   — 8 of 8 voices spoke 100% of the script. No truncation observed.
-//   GEMINI — 21 of 30 voices truncated. Coverage ranged 9.4% to 96.9%:
-//            zubenelgenubi 9.4%, aoede/orus/puck 21.9%, alnilam/sadachbia 25%,
-//            callirrhoe 37.5%, autonoe/gacrux 40.6%, ... umbriel 81.2%,
-//            iapetus/laomedeia 90.6%.
-//
-// Critically, the failure is NON-DETERMINISTIC. The same voice with the same
-// 939-char text returned 100%, 71.4%, 100%, 100% (Charon) across four runs.
-// The 9 voices that scored 100% are therefore NOT safe — they had a good run.
-// No character limit fixes this, and duration-based detection cannot catch
-// mild cases (an 85.7% truncation measured 15.7 chars/sec, indistinguishable
-// from healthy speech at 15.4).
-//
-// Consequence: Gemini is not fit for long-form narration, where a user cannot
-// easily tell that a paragraph went missing and has already been charged.
-export function isReliableForLongForm(voiceId: string): boolean {
-    const e = getVoiceEngine(voiceId)
-    return e === 'fish' || e === 'smallest'
+/** Whether this voice can still generate. Retired (Gemini, legacy) and unknown voices cannot. */
+export function isVoiceAvailable(voiceId: string): boolean {
+    return !!getVoiceById(voiceId)?.engine
 }
 
-// Resolve the TTS engine that will actually serve a voice.
-// Anything without an explicit engine goes to Gemini via Kie.ai.
+// The TTS engine that serves a voice. Check isVoiceAvailable first: for a
+// retired or unknown voice this only gives the lowest limits a screen can show.
 export function getVoiceEngine(voiceId: string): TTSEngine {
-    const e = getVoiceById(voiceId)?.engine
-    return e === 'fish' || e === 'smallest' ? e : 'gemini'
+    return getVoiceById(voiceId)?.engine ?? 'fish'
 }
 
 // Max characters we may send in ONE request for this voice's engine.
-// Gemini silently truncates well below Fish's ceiling — see ENGINE_LIMITS.
+// See ENGINE_LIMITS.
 export function getMaxCharsForVoice(voiceId: string): number {
     return ENGINE_LIMITS[getVoiceEngine(voiceId)].maxCharsPerRequest
 }
@@ -1756,7 +1758,7 @@ const ELEVENLABS_PREVIEW_URLS: Record<string, string> = {
 }
 
 // Get the preview URL for a voice
-// Priority: 1) Explicit previewUrl (Gemini voices, served from /public)
+// Priority: 1) Explicit previewUrl (served from /public)
 //           2) Verified ElevenLabs CDN  3) Kie.ai static CDN fallback
 export function getVoicePreviewUrl(voice: VoiceData): string | null {
     if (voice.previewUrl) {

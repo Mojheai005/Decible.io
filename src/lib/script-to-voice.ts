@@ -22,8 +22,7 @@ function minutesOf(characters: number, speed: number): number {
 
 /**
  * Why this script cannot be made into one file with this voice, or null if it
- * can. The advice depends on the engine: Gemini parts are short (400
- * characters) and its WAV audio is about three times larger than MP3.
+ * can.
  */
 export function scriptLimitMessage(opts: {
     parts: number
@@ -34,10 +33,7 @@ export function scriptLimitMessage(opts: {
 }): string | null {
     const { parts, characters, voiceId, voiceName, speed = 1 } = opts
     const who = voiceName || 'this voice'
-    const gemini = getVoiceEngine(voiceId) === 'gemini'
-    const advice = gemini
-        ? 'Pick a Fish Audio or Smallest voice, which can make much longer files, or split the script in two.'
-        : 'Split the script into two or more parts and generate each one separately.'
+    const advice = 'Split the script into two or more parts and generate each one separately.'
 
     if (parts > SCRIPT_TO_VOICE_MAX_PARTS) {
         return `With ${who} this script needs ${parts} parts, and the most we can join into one file `

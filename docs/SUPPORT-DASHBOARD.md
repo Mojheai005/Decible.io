@@ -20,7 +20,7 @@ browser); it is written on the grants and escalations they make. Left blank, the
 3. **Escalate a problem**: the user's email, contact and the problem, saved with a snapshot of the
    account. Cases get signed notes and can be marked *I'm on it* / *Resolved*.
 
-The strip at the top shows whether Smallest, Fish and Gemini voices are working (last hour of generations).
+The strip at the top shows whether Smallest, Fish and ElevenLabs voices are working (last hour of generations).
 
 ## The password
 
