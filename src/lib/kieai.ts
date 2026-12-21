@@ -40,8 +40,10 @@ const overdueAfterMs = (characters: number) => {
 
 const timeLeft = (deadline: number, cap: number) => Math.max(1000, Math.min(cap, deadline - Date.now()))
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
+// Kie refuses any setting with more than two decimals ("must be a multiple of 0.01"),
+// and the Text to Speech sliders move in 0.1% steps (50.5% = 0.505), so round.
 const clamp = (v: number | undefined, fallback: number, lo: number, hi: number) =>
-    Math.min(hi, Math.max(lo, Number.isFinite(v) ? (v as number) : fallback))
+    Math.round(Math.min(hi, Math.max(lo, Number.isFinite(v) ? (v as number) : fallback)) * 100) / 100
 
 export interface ElevenLabsTTSParams {
     text: string
