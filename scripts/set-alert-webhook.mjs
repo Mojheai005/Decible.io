@@ -6,7 +6,8 @@
 //
 // Usage, from the repo folder (needs .env.local with NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY):
 //   node scripts/set-alert-webhook.mjs "https://connect.pabbly.com/workflow/sendwebhookdata/..."
-//   node scripts/set-alert-webhook.mjs --off        (stop sending alerts)
+//   node scripts/set-alert-webhook.mjs --off        (forget the webhook)
+// If alert emails are set up (scripts/set-alert-email.mjs), the webhook is only the backup.
 import { readFileSync } from 'node:fs'
 
 const arg = (process.argv[2] || '').trim()
@@ -23,7 +24,11 @@ if (!url || !key) { console.error('.env.local needs NEXT_PUBLIC_SUPABASE_URL and
 
 const BUCKET = env.ESCALATION_BUCKET || 'support-escalations'
 const H = { apikey: key, Authorization: `Bearer ${key}` }
-const body = JSON.stringify({ webhookUrl: arg === '--off' ? null : arg, setAt: new Date().toISOString() })
+// Keep the email settings saved in the same file
+const old = await fetch(`${url}/storage/v1/object/${BUCKET}/config/alerts.json?fresh=${Date.now()}`, { headers: { ...H, "Cache-Control": "no-cache" } })
+if (!old.ok && !/not.?found/i.test(await old.clone().text())) { console.error('Could not read the saved settings:', old.status); process.exit(1) }
+const saved = old.ok ? await old.json() : {}
+const body = JSON.stringify({ ...saved, webhookUrl: arg === '--off' ? null : arg, setAt: new Date().toISOString() })
 const put = () => fetch(`${url}/storage/v1/object/${BUCKET}/config/alerts.json`, {
     method: 'POST', headers: { ...H, 'Content-Type': 'application/json', 'x-upsert': 'true' }, body,
 })
@@ -38,4 +43,4 @@ if (!res.ok && /not found/i.test(await res.clone().text())) {
 }
 if (!res.ok) { console.error('Could not save:', res.status, (await res.text()).slice(0, 200)); process.exit(1) }
 const check = await (await fetch(`${url}/storage/v1/bucket/${BUCKET}`, { headers: H })).json()
-console.log(`Saved: alerts ${arg === '--off' ? 'switched off' : 'will be sent to the given address'} (bucket "${BUCKET}" is ${check.public ? 'PUBLIC - fix this!' : 'private'}).`)
+console.log(`Saved: ${arg === '--off' ? 'webhook removed' : 'webhook address set'} (bucket "${BUCKET}" is ${check.public ? 'PUBLIC - fix this!' : 'private'}).`)

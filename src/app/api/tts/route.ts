@@ -23,7 +23,7 @@ import { logger } from '@/lib/logger';
 import { alertOps } from '@/lib/alerts';
 import { ClassifiedFailure, classifyEngineFailure, failureFor, shortReason } from '@/lib/tts-errors';
 import { autoJoinRun, parseScriptRun } from '@/lib/stitch';
-import { maybeCheckProviderBalances } from '@/lib/provider-balances';
+import { alertDate, maybeCheckProviderBalances } from '@/lib/provider-balances';
 
 // Extend Vercel serverless function timeout to the project's fluid-compute limit.
 // Must comfortably exceed worst-case Kie polling + audio download + storage
@@ -365,8 +365,8 @@ function failureResponse(failure: ClassifiedFailure, generationId: string, refun
 }
 
 /** Send an ops alert after the user has their answer, never on the request's critical path. */
-function alertAfterResponse(key: string, text: string, context: Record<string, unknown>) {
-    after(() => alertOps(key, text, context));
+function alertAfterResponse(key: string, text: string, context: Record<string, unknown>, whatsapp?: string[]) {
+    after(() => alertOps(key, text, context, { whatsapp }));
 }
 
 export async function POST(request: NextRequest) {
@@ -648,7 +648,10 @@ export async function POST(request: NextRequest) {
                 alertAfterResponse(`${engine}:${failure.category}`,
                     `${ENGINE_LABEL[engine] ?? engine} is refusing requests (${failure.category.replace(/_/g, ' ')}). `
                     + `Every voice on it is down until this is fixed. Provider said: ${reason.substring(0, 200)}`,
-                    { engine, category: failure.category, providerStatus: failure.providerStatus });
+                    { engine, category: failure.category, providerStatus: failure.providerStatus },
+                    failure.category === 'out_of_funds'
+                        ? [`${ENGINE_LABEL[engine] ?? engine} (OUT OF CREDIT - its voices are failing now)`, `${alertDate()} (already run out)`]
+                        : undefined);
             }
             return failureResponse(failure, generationId, refunded ? creditsNeeded : 0);
         }

@@ -55,6 +55,10 @@ async function read(url: string, key: string | undefined): Promise<{ status: num
     }
 }
 
+/** Today in India, e.g. "22 Dec 2026", for the WhatsApp alert's date. */
+export const alertDate = () =>
+    new Date().toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric' })
+
 const num = (v: unknown) => (v === null || v === undefined || v === '' || Number.isNaN(Number(v)) ? null : Number(v))
 
 /** Reads the three balances and alerts on each low or unreadable one. */
@@ -98,7 +102,8 @@ export async function checkProviderBalances(): Promise<{ checked_at: string; all
         } else if (!c.ok) {
             await alertOps(`balance:${c.provider}`, `${c.provider} balance is low: ${amount} `
                 + `(alert below ${c.unit === 'USD' ? `$${c.threshold}` : `${c.threshold} credits`}). Top it up `
-                + 'before it reaches zero, or every voice on it will fail.', { provider: c.provider, balance: c.balance })
+                + 'before it reaches zero, or every voice on it will fail.', { provider: c.provider, balance: c.balance },
+                { whatsapp: [`${c.provider} (balance ${amount} - below ${c.unit === 'USD' ? `$${c.threshold}` : `${c.threshold} credits`})`, alertDate()] })
         }
     }
 
