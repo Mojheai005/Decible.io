@@ -103,7 +103,7 @@ export async function checkProviderBalances(): Promise<{ checked_at: string; all
             await alertOps(`balance:${c.provider}`, `${c.provider} balance is low: ${amount} `
                 + `(alert below ${c.unit === 'USD' ? `$${c.threshold}` : `${c.threshold} credits`}). Top it up `
                 + 'before it reaches zero, or every voice on it will fail.', { provider: c.provider, balance: c.balance },
-                { whatsapp: [`${c.provider} (balance ${amount}, below ${c.unit === 'USD' ? `$${c.threshold}` : `${c.threshold} credits`})`, alertDate()] })
+                { whatsapp: [`${c.provider} (balance ${amount} - below ${c.unit === 'USD' ? `$${c.threshold}` : `${c.threshold} credits`})`, alertDate()] })
         }
     }
 

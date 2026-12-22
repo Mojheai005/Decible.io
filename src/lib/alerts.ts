@@ -9,9 +9,12 @@
 //   1. `email`: sent directly over SMTP (scripts/set-alert-email.mjs).
 //   2. `webhookUrl`: POSTed as JSON { text, content } (scripts/set-alert-webhook.mjs).
 //      ALERT_WEBHOOK_URL in Vercel overrides this address.
-//   3. `whatsapp`: an AiSensy API campaign (scripts/set-alert-whatsapp.mjs), only
-//      for alerts that pass `whatsapp` params (a provider low on or out of
-//      credit), at most once every 3 hours per alert, on top of the email.
+//   3. `whatsapp` (scripts/set-alert-whatsapp.mjs): only for alerts that pass
+//      `whatsapp` values (a provider low on or out of credit), at most once
+//      every 3 hours per alert, on top of the email. Either a Pabbly Connect
+//      webhook, POSTed once per number as { phone, param1, param2 } for a
+//      workflow whose AiSensy step sends the template, or AiSensy's API directly
+//      (apiKey + campaignName).
 // The webhook is used only when there is no email set or the email fails, so
 // one broken channel cannot silence an alert again (Pabbly Connect ran out of
 // tasks in Dec 2026 and nobody was told). With neither, alerts are only logged
@@ -31,7 +34,7 @@ const CONFIG_BUCKET = process.env.ESCALATION_BUCKET || 'support-escalations'
 const CONFIG_PATH = 'config/alerts.json'
 
 interface EmailSettings { host: string; port: number; user: string; pass: string; from: string; to: string[] }
-interface WhatsAppSettings { apiKey: string; campaignName: string; to: string[] }
+interface WhatsAppSettings { to: string[]; webhookUrl?: string; apiKey?: string; campaignName?: string }
 interface AlertSettings { email: EmailSettings | null; webhookUrl: string | null; whatsapp: WhatsAppSettings | null }
 const WHATSAPP_QUIET_MS = 3 * ONE_HOUR_MS
 const AISENSY_URL = 'https://backend.aisensy.com/campaign/t1/api/v2'
@@ -50,7 +53,9 @@ function readWhatsAppSettings(value: unknown): WhatsAppSettings | null {
     if (!value || typeof value !== 'object') return null
     const v = value as Record<string, unknown>
     const to = Array.isArray(v.to) ? v.to.filter((t): t is string => typeof t === 'string' && /^\d{11,15}$/.test(t)) : []
-    if (typeof v.apiKey !== 'string' || !v.apiKey || typeof v.campaignName !== 'string' || !v.campaignName || !to.length) return null
+    if (!to.length) return null
+    if (typeof v.webhookUrl === 'string' && v.webhookUrl.startsWith('https://')) return { webhookUrl: v.webhookUrl, to }
+    if (typeof v.apiKey !== 'string' || !v.apiKey || typeof v.campaignName !== 'string' || !v.campaignName) return null
     return { apiKey: v.apiKey, campaignName: v.campaignName, to }
 }
 
@@ -95,21 +100,29 @@ async function sendEmail(email: EmailSettings, message: string): Promise<void> {
     }
 }
 
-/** WhatsApp template values may not hold line breaks, tabs or runs of spaces. */
-const templateValue = (v: string) => v.replace(/\s+/g, ' ').trim().slice(0, 200)
+/**
+ * WhatsApp template values may not hold line breaks, tabs or runs of spaces, and
+ * Pabbly's AiSensy step splits its values at commas: 1,23,456 becomes 123456 and any
+ * other comma becomes " -".
+ */
+const templateValue = (v: string) =>
+    v.replace(/\s+/g, ' ').replace(/(\d),(?=\d)/g, '$1').replace(/\s*,\s*/g, ' - ').trim().slice(0, 200)
 
-/** Sends the campaign's template to every number; throws naming the numbers AiSensy refused. */
+/** Sends the template to every number; throws naming the numbers that were refused. */
 async function sendWhatsApp(wa: WhatsAppSettings, params: string[]): Promise<void> {
     const refused: string[] = []
+    const values = params.map(templateValue)
     for (const destination of wa.to) {
         try {
-            const res = await fetch(process.env.AISENSY_API_URL || AISENSY_URL, {
+            const res = await fetch(wa.webhookUrl || process.env.AISENSY_API_URL || AISENSY_URL, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    apiKey: wa.apiKey, campaignName: wa.campaignName, destination, userName: 'Decible alerts',
-                    templateParams: params.map(templateValue), source: 'decible-alerts',
-                }),
+                body: JSON.stringify(wa.webhookUrl
+                    ? { phone: destination, param1: values[0] ?? '', param2: values[1] ?? '' }
+                    : {
+                        apiKey: wa.apiKey, campaignName: wa.campaignName, destination, userName: 'Decible alerts',
+                        templateParams: values, source: 'decible-alerts',
+                    }),
                 signal: AbortSignal.timeout(8000),
             })
             const body = await res.json().catch(() => null) as { success?: unknown; message?: unknown; errorMessage?: unknown } | null
