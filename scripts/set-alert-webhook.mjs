@@ -25,7 +25,7 @@ if (!url || !key) { console.error('.env.local needs NEXT_PUBLIC_SUPABASE_URL and
 const BUCKET = env.ESCALATION_BUCKET || 'support-escalations'
 const H = { apikey: key, Authorization: `Bearer ${key}` }
 // Keep the email settings saved in the same file
-const old = await fetch(`${url}/storage/v1/object/${BUCKET}/config/alerts.json`, { headers: H })
+const old = await fetch(`${url}/storage/v1/object/${BUCKET}/config/alerts.json?fresh=${Date.now()}`, { headers: { ...H, "Cache-Control": "no-cache" } })
 if (!old.ok && !/not.?found/i.test(await old.clone().text())) { console.error('Could not read the saved settings:', old.status); process.exit(1) }
 const saved = old.ok ? await old.json() : {}
 const body = JSON.stringify({ ...saved, webhookUrl: arg === '--off' ? null : arg, setAt: new Date().toISOString() })

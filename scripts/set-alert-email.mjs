@@ -67,7 +67,7 @@ const H = { apikey: key, Authorization: `Bearer ${key}` }
 const bucket = await (await fetch(`${url}/storage/v1/bucket/${BUCKET}`, { headers: H })).json()
 if (bucket.public !== false) fail(`Bucket "${BUCKET}" is missing or not private; nothing saved.`)
 const file = `${url}/storage/v1/object/${BUCKET}/config/alerts.json`
-const old = await fetch(file, { headers: H })
+const old = await fetch(`${file}?fresh=${Date.now()}`, { headers: { ...H, "Cache-Control": "no-cache" } })
 if (!old.ok && !/not.?found/i.test(await old.clone().text())) fail(`Could not read the saved settings: ${old.status}`)
 const saved = old.ok ? await old.json() : {}
 const res = await fetch(file, {

@@ -9,6 +9,9 @@
 //   1. `email`: sent directly over SMTP (scripts/set-alert-email.mjs).
 //   2. `webhookUrl`: POSTed as JSON { text, content } (scripts/set-alert-webhook.mjs).
 //      ALERT_WEBHOOK_URL in Vercel overrides this address.
+//   3. `whatsapp`: an AiSensy API campaign (scripts/set-alert-whatsapp.mjs), only
+//      for alerts that pass `whatsapp` params (a provider low on or out of
+//      credit), at most once every 3 hours per alert, on top of the email.
 // The webhook is used only when there is no email set or the email fails, so
 // one broken channel cannot silence an alert again (Pabbly Connect ran out of
 // tasks in Dec 2026 and nobody was told). With neither, alerts are only logged
@@ -28,7 +31,10 @@ const CONFIG_BUCKET = process.env.ESCALATION_BUCKET || 'support-escalations'
 const CONFIG_PATH = 'config/alerts.json'
 
 interface EmailSettings { host: string; port: number; user: string; pass: string; from: string; to: string[] }
-interface AlertSettings { email: EmailSettings | null; webhookUrl: string | null }
+interface WhatsAppSettings { apiKey: string; campaignName: string; to: string[] }
+interface AlertSettings { email: EmailSettings | null; webhookUrl: string | null; whatsapp: WhatsAppSettings | null }
+const WHATSAPP_QUIET_MS = 3 * ONE_HOUR_MS
+const AISENSY_URL = 'https://backend.aisensy.com/campaign/t1/api/v2'
 let stored: { at: number; settings: AlertSettings } | null = null
 
 function readEmailSettings(value: unknown): EmailSettings | null {
@@ -40,16 +46,25 @@ function readEmailSettings(value: unknown): EmailSettings | null {
     return { host: v.host, port: v.port, user: v.user, pass: v.pass, from: v.from, to }
 }
 
+function readWhatsAppSettings(value: unknown): WhatsAppSettings | null {
+    if (!value || typeof value !== 'object') return null
+    const v = value as Record<string, unknown>
+    const to = Array.isArray(v.to) ? v.to.filter((t): t is string => typeof t === 'string' && /^\d{11,15}$/.test(t)) : []
+    if (typeof v.apiKey !== 'string' || !v.apiKey || typeof v.campaignName !== 'string' || !v.campaignName || !to.length) return null
+    return { apiKey: v.apiKey, campaignName: v.campaignName, to }
+}
+
 /** The saved settings, re-read every 10 minutes. */
 async function alertSettings(): Promise<AlertSettings> {
     if (stored && Date.now() - stored.at < 10 * 60 * 1000) return stored.settings
-    const settings: AlertSettings = { email: null, webhookUrl: null }
+    const settings: AlertSettings = { email: null, webhookUrl: null, whatsapp: null }
     try {
         const { data } = await getAdminClient().storage.from(CONFIG_BUCKET).download(CONFIG_PATH)
         if (data) {
-            const saved = JSON.parse(await data.text()) as { webhookUrl?: unknown; email?: unknown }
+            const saved = JSON.parse(await data.text()) as { webhookUrl?: unknown; email?: unknown; whatsapp?: unknown }
             if (typeof saved.webhookUrl === 'string' && saved.webhookUrl.startsWith('https://')) settings.webhookUrl = saved.webhookUrl
             settings.email = readEmailSettings(saved.email)
+            settings.whatsapp = readWhatsAppSettings(saved.whatsapp)
         }
     } catch {
         // Nothing saved (or storage unreachable): the alert is still logged.
@@ -80,6 +95,34 @@ async function sendEmail(email: EmailSettings, message: string): Promise<void> {
     }
 }
 
+/** WhatsApp template values may not hold line breaks, tabs or runs of spaces. */
+const templateValue = (v: string) => v.replace(/\s+/g, ' ').trim().slice(0, 200)
+
+/** Sends the campaign's template to every number; throws naming the numbers AiSensy refused. */
+async function sendWhatsApp(wa: WhatsAppSettings, params: string[]): Promise<void> {
+    const refused: string[] = []
+    for (const destination of wa.to) {
+        try {
+            const res = await fetch(process.env.AISENSY_API_URL || AISENSY_URL, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    apiKey: wa.apiKey, campaignName: wa.campaignName, destination, userName: 'Decible alerts',
+                    templateParams: params.map(templateValue), source: 'decible-alerts',
+                }),
+                signal: AbortSignal.timeout(8000),
+            })
+            const body = await res.json().catch(() => null) as { success?: unknown; message?: unknown; errorMessage?: unknown } | null
+            if (!res.ok || body?.success === false || body?.success === 'false') {
+                refused.push(`...${destination.slice(-4)}: ${String(body?.errorMessage ?? body?.message ?? `HTTP ${res.status}`).slice(0, 120)}`)
+            }
+        } catch (err) {
+            refused.push(`...${destination.slice(-4)}: ${err instanceof Error ? err.message : String(err)}`)
+        }
+    }
+    if (refused.length) throw new Error(refused.join('; '))
+}
+
 async function postWebhook(url: string, message: string): Promise<void> {
     const res = await fetch(url, {
         method: 'POST',
@@ -96,7 +139,13 @@ async function postWebhook(url: string, message: string): Promise<void> {
 const LOCAL_QUIET_MS = 10 * 60 * 1000
 const lastSeen = new Map<string, number>()
 
-export async function alertOps(key: string, text: string, context: Record<string, unknown> = {}): Promise<void> {
+/**
+ * `whatsapp`: the values for the WhatsApp template ({{1}}, {{2}}), only for alerts
+ * worth a phone message (a provider low on or out of credit).
+ */
+export async function alertOps(
+    key: string, text: string, context: Record<string, unknown> = {}, options: { whatsapp?: string[] } = {},
+): Promise<void> {
     const now = Date.now()
     const seen = lastSeen.get(key)
     if (seen !== undefined && now - seen < LOCAL_QUIET_MS) return
@@ -104,8 +153,8 @@ export async function alertOps(key: string, text: string, context: Record<string
 
     logger.error(`ALERT: ${text}`, undefined, { event: 'ops.alert', alertKey: key, ...context })
 
-    const { email, webhookUrl } = await alertSettings()
-    if (!email && !webhookUrl) return
+    const { email, webhookUrl, whatsapp } = await alertSettings()
+    if (!email && !webhookUrl && !whatsapp) return
 
     const failed = (channel: string, err: unknown) => logger.error('Could not deliver ops alert', undefined, {
         event: 'ops.alert_failed', alertKey: key, channel, detail: err instanceof Error ? err.message : String(err),
@@ -119,6 +168,15 @@ export async function alertOps(key: string, text: string, context: Record<string
     }
 
     const message = `Decible: ${text}`
+    if (whatsapp && options.whatsapp?.length) {
+        try {
+            const waGate = await checkRateLimit(`wa:${key}`, 1, WHATSAPP_QUIET_MS)
+            if (waGate.success) await sendWhatsApp(whatsapp, options.whatsapp)
+        } catch (err) {
+            failed('whatsapp', err)
+        }
+    }
+    if (!email && !webhookUrl) return
     if (email) {
         try {
             await sendEmail(email, message)
